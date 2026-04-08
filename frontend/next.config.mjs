@@ -12,10 +12,21 @@ const nextConfig = {
   // can't ship them to a closed local network anyway.
   productionBrowserSourceMaps: false,
 
-  // Built-in Next.js gzip on responses served by `next start`. nginx in
-  // front of us also gzips, but having both is fine — the browser
-  // negotiates with whichever sends the encoded response first.
+  // Built-in Next.js gzip on responses served by `next start`.
   compress: true,
+
+  // Proxy /api/* to the FastAPI backend so the frontend can keep using
+  // the relative "/api" base URL it ships with by default. The backend
+  // host/port can be overridden with BACKEND_URL at runtime.
+  async rewrites() {
+    const backend = process.env.BACKEND_URL || "http://127.0.0.1:8080";
+    return [
+      {
+        source: "/api/:path*",
+        destination: `${backend}/:path*`,
+      },
+    ];
+  },
 };
 
 export default nextConfig;

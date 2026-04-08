@@ -1,157 +1,103 @@
 # Authentic Vintage Warehouse
 
 Internal warehouse management app for vintage clothing bundles. Runs entirely
-on a single host with no internet required after the first build.
+on a single Windows host with no internet required after the first install.
 
 - **Frontend** — Next.js 14 + TypeScript + Tailwind, served by `next start`
-- **Backend** — FastAPI + SQLite, with chunked resumable uploads and ffmpeg
-  installed inside the image
-- **Reverse proxy** — nginx, the only container that exposes a port
+- **Backend** — FastAPI + SQLite, with chunked resumable uploads (uses
+  `ffmpeg` on the host for video transcoding)
 
 ---
 
-## Quick start
+## Quick start (Windows)
 
 ### Prerequisites
 
-You only need **Docker** with Docker Compose v2 (the `docker compose` plugin,
-not the old `docker-compose` script). Nothing else needs to be installed
-on the host — no Node, no Python, no ffmpeg.
+Install these once on the host. All three are free and have offline
+installers.
+
+| Tool | Version | Where |
+|---|---|---|
+| Python | **3.12** (64-bit) | https://www.python.org/downloads/windows/ |
+| Node.js | **20 LTS** | https://nodejs.org/en/download |
+| ffmpeg | any recent build | https://www.gyan.dev/ffmpeg/builds/ |
+
+When installing Python, **tick "Add python.exe to PATH"**. For ffmpeg, unzip
+the build and add its `bin` folder to the system PATH (Settings →
+Environment Variables → Path → New).
+
+Verify in a fresh `cmd.exe` window:
+
+```
+python --version
+node --version
+npm --version
+ffmpeg -version
+```
 
 ### One-time setup (with internet)
 
-This pulls the base images, downloads the npm and pip packages, and bakes
-everything into local Docker layers. After this step the host can be taken
-fully offline.
+From the project folder, double-click **[install.bat](install.bat)** (or run
+it from a terminal). It will:
 
-```bash
-cd /home/burhan/AuthenticVintageWarehouseWebApp
-docker compose up --build -d
+1. Create a Python virtual environment in `.venv\`
+2. Install all backend Python dependencies from
+   [backend/requirements.txt](backend/requirements.txt)
+3. Run `npm ci` in [frontend/](frontend/) to install Node packages
+4. Run `npm run build` to produce the production Next.js bundle
+
+After this finishes the host can be taken fully offline — every package is
+already on disk.
+
+### Launching the app
+
+Double-click **[start.bat](start.bat)**. Two terminal windows will open:
+
+- **AVW Backend** — FastAPI + uvicorn on `http://127.0.0.1:8080`
+- **AVW Frontend** — Next.js on `http://127.0.0.1:3000`
+
+Then open the app in your browser:
+
+```
+http://localhost:3000
 ```
 
-The first build takes a few minutes. Subsequent rebuilds reuse cached layers.
+To use it from another device on the same LAN, replace `localhost` with the
+host's IP, e.g. `http://192.168.1.50:3000`. (See *LAN access* below if the
+firewall blocks the connection.)
 
-### Open the app
-
-```
-http://localhost:8082
-```
-
-On the same LAN, replace `localhost` with the host's IP, e.g.
-`http://192.168.1.50:8082`.
+To stop the app, close both terminal windows.
 
 ### Default admin
 
 The very first user that registers becomes Admin and is auto-approved.
 
-If you want to skip registration, use the smoke-test admin created during
-setup:
-
-```
-username: admin
-password: admin
-```
-
-(Change this in the UI by signing up a new admin and removing the default
-account, **or** by editing the `users` table directly in the SQLite DB.)
-
 ---
 
-## Offline operation
+## Where the data lives
 
-Everything required at runtime is bundled into the Docker images during the
-first build:
+Everything stateful sits next to the project folder, so backups are just a
+matter of copying these directories:
 
-| Asset | Where it lives |
+| Path | Contains |
 |---|---|
-| Inter font (woff2) | `frontend/public/fonts/` baked into the image |
-| shadcn UI components | copied source under `frontend/src/components/ui/` |
-| All npm packages | `npm ci` against `package-lock.json` at build time |
-| All pip packages | `pip install -r requirements.txt` at build time |
-| ffmpeg | installed via `apt-get install ffmpeg` at build time |
-| Base images | `node:20-alpine`, `nginx:alpine`, `python:3.12-slim` are cached locally after the first pull |
+| `backend\data\warehouse.db` | SQLite database (users, bundles, items) |
+| `backend\uploads\` | every uploaded image and video |
 
-To verify the host can rebuild offline:
-
-```bash
-docker compose down
-sudo ip link set <iface> down       # or just unplug
-docker compose up --build -d        # should succeed using only cached layers
-```
-
----
-
-## Common operations
-
-### Restart everything
-
-```bash
-docker compose restart
-```
-
-### Rebuild after changing source code
-
-```bash
-docker compose up --build -d
-```
-
-### Tail the logs
-
-```bash
-docker compose logs -f               # all services
-docker compose logs -f backend       # just one
-```
-
-### Check health
-
-```bash
-curl http://localhost:8082/api/health
-```
-
-### Inspect the database
-
-The SQLite file lives in the named volume `warehouse-db`. To poke at it:
-
-```bash
-docker compose exec backend python -c "import sqlite3; \
-  c=sqlite3.connect('/app/data/warehouse.db'); \
-  print(list(c.execute('SELECT id, username, role, is_approved FROM users')))"
-```
-
-### Back up the data
-
-Two Docker volumes hold all persistent state:
-
-| Volume | Contains |
-|---|---|
-| `warehouse-db` | the SQLite file |
-| `uploads` | every uploaded image and video |
-
-To dump them to a tarball:
-
-```bash
-docker run --rm \
-  -v authenticvintagewarehousewebapp_warehouse-db:/db \
-  -v authenticvintagewarehousewebapp_uploads:/uploads \
-  -v "$PWD":/backup \
-  alpine tar czf /backup/warehouse-backup-$(date +%Y%m%d).tar.gz /db /uploads
-```
-
-To restore: `docker run --rm -v ... -v ...:/backup alpine tar xzf /backup/<file>.tar.gz -C /`
+To back the whole thing up, zip both folders while the backend is stopped.
 
 ---
 
 ## Editing the clipboard template
 
-The format used by the **Copy** button on bundles lives in a single JSON file
-that is **bind-mounted** into the backend container, so edits take effect on
-the next click — no rebuild, no restart.
+The format used by the **Copy** button on bundles lives in a single JSON file:
 
-```bash
-nano backend/app/templates/clipboard.json
+```
+backend\app\templates\clipboard.json
 ```
 
-The file documents its own placeholders inline. Available tokens:
+Edit it in any text editor and restart the backend window for the changes to
+take effect. Available tokens:
 
 - **Header / footer**: `{bundle_code}`, `{bundle_name}`, `{status}`,
   `{created_at}`, `{item_count}`, `{image_count}`
@@ -184,72 +130,81 @@ reset (`/users/reset-password` returns 403 for any user with role `Admin`).
 
 ## Troubleshooting
 
-### Port 8082 is taken
+### Port 3000 or 8080 is taken
 
-Edit `docker-compose.yml` and change the nginx port mapping:
+Edit [start.bat](start.bat) and change the port numbers:
 
-```yaml
-nginx:
-  ports:
-    - "9000:80"      # whatever you like
-```
+- Backend port: change `--port 8080` (and update `BACKEND_URL` to match)
+- Frontend port: append `-- -p 3001` to the `npm run start` command
 
-Then `docker compose up -d` to recreate the nginx container.
+### LAN access — other devices can't reach the app
+
+Windows Firewall blocks inbound connections to Node and Python by default.
+The first time you run `start.bat`, Windows should pop up a prompt asking
+whether to allow Node.js and Python on **Private networks** — tick the box
+and click **Allow access**.
+
+If you missed the prompt, open *Windows Defender Firewall → Allow an app or
+feature* and tick **Private** for Node.js and Python.
 
 ### Big videos won't upload
 
-Uploads are chunked at 10 MB per request. If your videos are huge and
-slow:
+Uploads are chunked at 10 MB per request. If your videos are huge:
 
-1. Check `nginx/default.conf` `client_max_body_size 20M;` (per chunk, not
-   per file — leave it alone unless you change the chunk size)
-2. Check `Dockerfile` uvicorn timeout flags
-3. Look at `docker compose logs -f backend nginx` while uploading
+1. Check the *AVW Backend* window for errors — most likely cause is missing
+   ffmpeg, so double-check `ffmpeg -version` works in a new terminal.
+2. Look at the uvicorn timeout flags in [start.bat](start.bat) — they are
+   already generous (75s keep-alive, 600s read).
 
 ### "Admin password cannot be reset"
 
 That's by design. Re-read the **Roles → Password reset** section.
 
-### Stack won't start after rebooting the host
+### Stack won't start after reboot
 
-Containers are configured with `restart: unless-stopped`, so they should
-come up automatically on reboot. If they don't:
+There's no auto-start. Either double-click [start.bat](start.bat) after
+logging in, or drop a shortcut to it into
+`shell:startup` (paste that into the Run dialog) so it launches with
+Windows.
 
-```bash
-docker compose up -d
-```
+### `install.bat` fails on `npm ci`
+
+Almost always a missing or wrong-version Node. Make sure `node --version`
+prints **v20.x** in a fresh terminal — if it prints something older, fix
+your PATH so the Node 20 install comes first.
 
 ---
 
 ## Architecture at a glance
 
 ```
-                ┌────────────────────────────────────┐
-                │              nginx                 │
-                │  :8082 (the only published port)   │
-                └────────────────┬───────────────────┘
-                                 │
-                ┌────────────────┴────────────────┐
-                │                                 │
-                ▼                                 ▼
-       ┌─────────────────┐               ┌────────────────┐
-       │  Next.js (3000) │               │ FastAPI (8080) │
-       │ standalone node │               │    + uvicorn   │
-       └─────────────────┘               └────────┬───────┘
-                                                  │
-                                  ┌───────────────┴───────────────┐
-                                  │                               │
-                                  ▼                               ▼
-                          ┌──────────────┐               ┌─────────────┐
-                          │  warehouse-  │               │   uploads/  │
-                          │   db volume  │               │   volume    │
-                          │  (sqlite)    │               │  (media)    │
-                          └──────────────┘               └─────────────┘
+                ┌────────────────────────────┐
+                │       Browser (LAN)        │
+                └─────────────┬──────────────┘
+                              │ http://host:3000
+                              ▼
+                ┌────────────────────────────┐
+                │    Next.js standalone      │
+                │      (npm run start)       │
+                │   rewrites /api/* ─────────┼────┐
+                └────────────────────────────┘    │
+                                                  │ http://127.0.0.1:8080
+                                                  ▼
+                                       ┌────────────────────┐
+                                       │  FastAPI + uvicorn │
+                                       └─────────┬──────────┘
+                                                 │
+                                  ┌──────────────┴──────────────┐
+                                  ▼                             ▼
+                        ┌──────────────────┐         ┌──────────────────┐
+                        │ backend\data\    │         │ backend\uploads\ │
+                        │   warehouse.db   │         │   (media files)  │
+                        └──────────────────┘         └──────────────────┘
 ```
 
-- nginx terminates HTTP, gzips text payloads, caches `_next/static` and
-  `/fonts/` for a year, and proxies API calls under `/api/` to FastAPI.
-- The Next.js app talks to FastAPI through the same `/api/` path so there
-  are no CORS issues and one address works from any device on the LAN.
+- The Next.js dev server proxies every `/api/*` request to FastAPI on
+  `127.0.0.1:8080`, so the frontend can keep using the relative `/api`
+  base URL it ships with by default and there are no CORS issues.
 - Video compression happens **on the client device** in the browser before
-  the file is uploaded — the server just stores bytes.
+  the file is uploaded — the server stores bytes and uses ffmpeg only when
+  it needs to remux or generate thumbnails.
